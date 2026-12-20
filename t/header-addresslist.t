@@ -162,4 +162,32 @@ header_str_roundtrips_addresses(
   "a decoded phrase with =? and an address in it adds no recipient",
 );
 
+sub from_address_validity_is {
+  my ($from, $want, $desc) = @_;
+
+  my $email = Email::MIME->new("From: $from\n\nbody\n");
+  my $addr  = $email->header_as_obj('From')->first_address;
+  is($addr->is_valid ? 1 : 0, $want ? 1 : 0, $desc);
+}
+
+# Decoding a display name doesn't make an invalid address valid.
+# (CVE-2026-120605)
+from_address_validity_is(
+  'Bank <ceo@bank.test> <attacker@evil.test>',
+  0,
+  "plain phrase, two addresses: invalid",
+);
+
+from_address_validity_is(
+  '=?UTF-8?Q?Bank?= <ceo@bank.test> <attacker@evil.test>',
+  0,
+  "encoded phrase, two addresses: invalid",
+);
+
+from_address_validity_is(
+  '=?UTF-8?Q?Bank?= <ceo@bank.test>',
+  1,
+  "encoded phrase, one address: valid",
+);
+
 done_testing;
