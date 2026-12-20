@@ -450,19 +450,18 @@ sub debug_structure {
   return $rv;
 }
 
-my %gcache;
-
 sub filename {
   my ($self, $force) = @_;
-  return $gcache{$self} if exists $gcache{$self};
 
   my $dis = $self->header_raw("Content-Disposition") || '';
   my $attrs = parse_content_disposition($dis)->{attributes};
   my $name = $attrs->{filename}
     || $self->{ct}{attributes}{name};
   return $name if $name or !$force;
-  return $gcache{$self} = $self->invent_filename(
-    $self->{ct}->{type} . "/" . $self->{ct}->{subtype});
+
+  return $self->{invented_filename} //= $self->invent_filename(
+    $self->{ct}->{type} . "/" . $self->{ct}->{subtype}
+  );
 }
 
 my $gname = 0;
