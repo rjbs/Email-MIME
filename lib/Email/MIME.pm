@@ -429,7 +429,11 @@ sub parts_multipart {
   # 2006-11-27
   $self->SUPER::body_set(shift @bits) if index(($bits[0] || ''), ':') == -1;
 
-  local $CUR_PARTS = $CUR_PARTS + @bits;
+  # $CUR_PARTS counts the parts of the whole message, so only the outermost
+  # call starts it at zero, and nested calls only add to it.
+  # (CVE-2026-120616)
+  local $CUR_PARTS = 0 if $DEPTH == 0;
+  $CUR_PARTS += @bits;
   Carp::croak("attempted to parse a MIME message with more than $MAX_PARTS parts")
     if $MAX_PARTS && $CUR_PARTS > $MAX_PARTS;
 
