@@ -44,7 +44,9 @@ sub maybe_mime_encode_header {
 
 sub _needs_mime_encode {
   my ($val) = @_;
-  return defined $val && $val =~ /(?:\P{ASCII}|=\?|[^\s]{79,}|^\s+|\s+$)/s;
+  return unless defined $val;
+
+  return $val =~ /(?:\P{ASCII}|=\?|[^\s]{79,}|^\s)/s || $val =~ /\s\z/;
 }
 
 sub _needs_mime_encode_addr {
