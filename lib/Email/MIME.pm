@@ -141,7 +141,15 @@ sub _new {
                    ? delete $arg->{encode_check}
                    : Encode::FB_CROAK;
 
-  my $self = shift->SUPER::new($text, $arg, @rest);
+  my $self = $class->SUPER::new($text, $arg, @rest);
+
+  # Drop our copy of $text, and the caller's, so that the text this part was
+  # parsed from isn't kept while the rest of the message is parsed.  Parsing
+  # a part calls _new for each of its subparts, so _new may stay deep in the
+  # stack for a long time.  (CVE-2026-120610)
+  undef $text;
+  undef $_[1];
+
   $self->encode_check_set($encode_check);
   $self->{ct} = parse_content_type($self->content_type_raw);
   $self->parts;
@@ -414,14 +422,24 @@ sub parts_multipart {
 
   return $self->parts_single_part unless $self->body_raw =~ $delim;
 
+  # Drop each intermediate copy of the text as soon as we can, to keep peak
+  # memory down: the body we were parsed from goes as soon as body_raw (which
+  # as_string needs) has a copy, $body goes once it's split, and each bit is
+  # shifted off @bits and handed to Email::Simple, which parses it in place
+  # and holds the only reference to it.
+  #
+  # We undef $body rather than letting it go out of scope, because perl keeps
+  # a lexical's buffer when it goes out of scope, for reuse.  This method
+  # recurses, and each level of recursion has its own lexicals, so each level
+  # would keep a copy of its subtree until parsing finished.
+  # (CVE-2026-120610)
   $self->{body_raw} = $self->SUPER::body;
+  $self->SUPER::body_set(undef);
 
   # rfc1521 7.2.1
-  my ($body, $epilogue) = split $close, $self->body_raw, 2;
-
+  my ($body) = split $close, $self->body_raw, 2;
   my @bits = split $delim, ($body // '');
-
-  $self->SUPER::body_set(undef);
+  undef $body;
 
   # If there are no headers in the potential MIME part, it's just part of the
   # body.  This is a horrible hack, although it's debatable whether it was
@@ -438,19 +456,20 @@ sub parts_multipart {
     if $MAX_PARTS && $CUR_PARTS > $MAX_PARTS;
 
   my @parts;
-  for my $bit (@bits) {
+  while (@bits) {
+    my $bit_ref = \(shift @bits);
+
     # The line ending before a delimiter is part of the delimiter (RFC 2046,
     # 5.1.1).
-    $bit =~ s/$eol\z//;
+    $$bit_ref =~ s/$eol\z//;
 
     # A part that starts with a blank line has no headers.  Email::Simple
     # only sees an empty header block when given two line endings, so we
     # double the one that's there.
-    $bit = "$1$bit" if $bit =~ /\A($eol)/;
+    substr($$bit_ref, 0, 0, $1) if $$bit_ref =~ /\A($eol)/;
 
     local $DEPTH = $DEPTH + 1;
-    my $email = (ref $self)->_new($bit, { encode_check => $self->encode_check });
-    push @parts, $email;
+    push @parts, (ref $self)->_new($bit_ref, { encode_check => $self->encode_check });
   }
 
   $self->{parts} = \@parts;
