@@ -1,4 +1,4 @@
-use v5.12.0;
+use v5.16.0;
 use warnings;
 package Email::MIME::Encode;
 # ABSTRACT: a private helper for MIME header encoding
