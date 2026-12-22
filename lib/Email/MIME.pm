@@ -437,7 +437,9 @@ sub parts_multipart {
   $self->SUPER::body_set(undef);
 
   # rfc1521 7.2.1
-  my ($body) = split $close, $self->body_raw, 2;
+  my ($body, $epilogue) = split $close, $self->body_raw, 2;
+  my $open_ended = !defined $epilogue && ($body // '') !~ /$delim\z/;
+  undef $epilogue;
   my @bits = split $delim, ($body // '');
   undef $body;
 
@@ -459,8 +461,9 @@ sub parts_multipart {
     my $bit_ref = \(shift @bits);
 
     # The line ending before a delimiter is part of the delimiter (RFC 2046,
-    # 5.1.1).
-    $$bit_ref =~ s/$eol\z//;
+    # 5.1.1).  When the body ends without a delimiter, the last part runs to
+    # the end of the body, and its last line ending is its own.
+    $$bit_ref =~ s/$eol\z// if @bits or not $open_ended;
 
     # A part that starts with a blank line has no headers.  Email::Simple
     # only sees an empty header block when given two line endings, so we

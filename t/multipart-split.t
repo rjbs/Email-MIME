@@ -66,6 +66,25 @@ subparts_are(
   "LFCR line endings",
 );
 
+# Without a closing delimiter, the last part runs to the end of the body, so
+# its last line ending is part of its body.
+subparts_are(
+  "Content-Type: multipart/mixed; boundary=B\r\n\r\n"
+  . "--B\r\nContent-Type: text/plain\r\n\r\none\r\n"
+  . "--B\r\nContent-Type: text/plain\r\n\r\ntwo\r\n",
+  [ [ 'text/plain', "one" ], [ 'text/plain', "two\r\n" ] ],
+  "no closing delimiter",
+);
+
+subparts_are(
+  "Content-Type: multipart/mixed; boundary=B\n\n"
+  . "--B\nContent-Type: text/plain\n\none\n"
+  . "--B\nContent-Type: text/plain\n\ntwo\n"
+  . "--B\n",
+  [ [ 'text/plain', "one" ], [ 'text/plain', "two" ] ],
+  "no closing delimiter, but a final delimiter",
+);
+
 # Everything before the first delimiter is the preamble, even when it holds
 # a colon or looks like a part's header.
 subparts_are(
