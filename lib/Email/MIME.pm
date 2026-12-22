@@ -402,15 +402,24 @@ sub parts_multipart {
   # body, because every time it splits on boundary it gets itself. Obviously
   # that means it's a bogus message, but a mangled result (or exception) is
   # better than endless recursion. -- rjbs, 2008-01-07
-  return $self->parts_single_part
-    unless length $boundary and $self->body_raw =~ /^--\Q$boundary\E\s*$/sm;
+  return $self->parts_single_part unless length $boundary;
+
+  # RFC 2046 says lines end in CRLF, but we accept every line ending that
+  # Email::Simple does, so that the two agree on where a line starts.
+  # (CVE-2026-120615)
+  my $eol   = Email::Simple->__crlf_re;
+  my $start = qr/(?:\A|(?<=[\x0a\x0d]))--\Q$boundary\E/;
+  my $delim = qr/$start[ \t]*(?:$eol|\z)/;
+  my $close = qr/$start--[ \t]*(?:$eol|\z)/;
+
+  return $self->parts_single_part unless $self->body_raw =~ $delim;
 
   $self->{body_raw} = $self->SUPER::body;
 
   # rfc1521 7.2.1
-  my ($body, $epilogue) = split /^--\Q$boundary\E--\s*$/sm, $self->body_raw, 2;
+  my ($body, $epilogue) = split $close, $self->body_raw, 2;
 
-  my @bits = split /^--\Q$boundary\E\s*$/sm, ($body || '');
+  my @bits = split $delim, ($body // '');
 
   $self->SUPER::body_set(undef);
 
@@ -426,8 +435,15 @@ sub parts_multipart {
 
   my @parts;
   for my $bit (@bits) {
-    $bit =~ s/\A[\n\r]+//smg;
-    $bit =~ s/(?<!\x0d)$self->{mycrlf}\Z//sm;
+    # The line ending before a delimiter is part of the delimiter (RFC 2046,
+    # 5.1.1).
+    $bit =~ s/$eol\z//;
+
+    # A part that starts with a blank line has no headers.  Email::Simple
+    # only sees an empty header block when given two line endings, so we
+    # double the one that's there.
+    $bit = "$1$bit" if $bit =~ /\A($eol)/;
+
     local $DEPTH = $DEPTH + 1;
     my $email = (ref $self)->_new($bit, { encode_check => $self->encode_check });
     push @parts, $email;
