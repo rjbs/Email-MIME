@@ -345,13 +345,7 @@ sub body {
   my $self = shift;
   my $body = $self->SUPER::body;
 
-  # Structured MIME headers, here and elsewhere, are read with header_raw.
-  # (CVE-2026-120608)
-  my $cte  = $self->header_raw("Content-Transfer-Encoding") || '';
-
-  $cte =~ s/\A\s+//;
-  $cte =~ s/\s+\z//;
-  $cte =~ s/;.+//; # For S/MIME, etc.
+  my $cte = $self->_transfer_encoding;
 
   return $body unless $cte;
 
@@ -716,6 +710,21 @@ the body to the new encoded body.
 
 =cut
 
+# The Content-Transfer-Encoding, without parameters or surrounding whitespace.
+sub _transfer_encoding {
+  my ($self) = @_;
+
+  # Structured MIME headers, here and elsewhere, are read with header_raw.
+  # (CVE-2026-120608)
+  my $cte = $self->header_raw('Content-Transfer-Encoding') // '';
+
+  $cte =~ s/;.*//s; # For S/MIME, etc.
+  $cte =~ s/\A\s+//;
+  $cte =~ s/\s+\z//;
+
+  return $cte;
+}
+
 sub body_set {
   my ($self, $body) = @_;
   my $body_ref;
@@ -727,7 +736,7 @@ sub body_set {
   } else {
     $body_ref = \$body;
   }
-  my $enc = $self->header_raw('Content-Transfer-Encoding');
+  my $enc = $self->_transfer_encoding;
 
   # XXX: This is a disgusting hack and needs to be fixed, probably by a
   # clearer definition and reengineering of Simple construction.  The bug
