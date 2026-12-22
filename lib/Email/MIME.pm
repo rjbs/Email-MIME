@@ -336,7 +336,10 @@ sub fill_parts {
 sub body {
   my $self = shift;
   my $body = $self->SUPER::body;
-  my $cte  = $self->header("Content-Transfer-Encoding") || '';
+
+  # Structured MIME headers, here and elsewhere, are read with header_raw.
+  # (CVE-2026-120608)
+  my $cte  = $self->header_raw("Content-Transfer-Encoding") || '';
 
   $cte =~ s/\A\s+//;
   $cte =~ s/\s+\z//;
@@ -508,7 +511,7 @@ will remain intact.
 
 sub content_type_set {
   my ($self, $ct) = @_;
-  my $ct_header = parse_content_type($self->header('Content-Type'));
+  my $ct_header = parse_content_type($self->header_raw('Content-Type'));
   @{$ct_header}{qw[type subtype]} = split m[/], $ct;
   $self->_compose_content_type($ct_header);
   $self->_reset_cids;
@@ -538,7 +541,7 @@ BEGIN {
   foreach my $attr (qw[charset name format]) {
     my $code = sub {
       my ($self, $value) = @_;
-      my $ct_header = parse_content_type($self->header('Content-Type'));
+      my $ct_header = parse_content_type($self->header_raw('Content-Type'));
       if ($value) {
         $ct_header->{attributes}->{$attr} = $value;
       } else {
@@ -555,7 +558,7 @@ BEGIN {
 
 sub boundary_set {
   my ($self, $value) = @_;
-  my $ct_header = parse_content_type($self->header('Content-Type'));
+  my $ct_header = parse_content_type($self->header_raw('Content-Type'));
 
   if (length $value) {
     $ct_header->{attributes}->{boundary} = $value;
@@ -576,7 +579,7 @@ sub content_type_attribute_set {
     return $self->$method($value);
   }
 
-  my $ct_header = parse_content_type($self->header('Content-Type'));
+  my $ct_header = parse_content_type($self->header_raw('Content-Type'));
   my $attrs = $ct_header->{attributes};
 
   for my $existing_key (keys %$attrs) {
@@ -669,7 +672,7 @@ sub body_set {
   } else {
     $body_ref = \$body;
   }
-  my $enc = $self->header('Content-Transfer-Encoding');
+  my $enc = $self->header_raw('Content-Transfer-Encoding');
 
   # XXX: This is a disgusting hack and needs to be fixed, probably by a
   # clearer definition and reengineering of Simple construction.  The bug
@@ -702,7 +705,7 @@ parsed message.  If the charset can't be determined, an exception is thrown.
 sub body_str_set {
   my ($self, $body_str) = @_;
 
-  my $ct = parse_content_type($self->content_type);
+  my $ct = parse_content_type($self->header_raw('Content-Type'));
   Carp::confess("body_str was given, but no charset is defined")
     unless my $charset = $ct->{attributes}{charset};
 
@@ -722,7 +725,7 @@ will remain intact.
 sub disposition_set {
   my ($self, $dis) = @_;
   $dis ||= 'inline';
-  my $dis_header = $self->header('Content-Disposition');
+  my $dis_header = $self->header_raw('Content-Disposition');
   $dis_header
     ? ($dis_header =~ s/^([^;]+)/$dis/)
     : ($dis_header = $dis);
@@ -740,7 +743,7 @@ header information is preserved when setting this attribute.
 
 sub filename_set {
   my ($self, $filename) = @_;
-  my $dis_header = $self->header('Content-Disposition');
+  my $dis_header = $self->header_raw('Content-Disposition');
   my ($disposition, $attrs) = ('inline', {});
   if ($dis_header) {
     my $struct = parse_content_disposition($dis_header);
@@ -767,7 +770,7 @@ sub parts_set {
   my ($self, $parts) = @_;
   my $body = q{};
 
-  my $ct_header = parse_content_type($self->header('Content-Type'));
+  my $ct_header = parse_content_type($self->header_raw('Content-Type'));
 
   if (@{$parts} > 1 or $ct_header->{type} eq 'multipart') {
 
@@ -782,7 +785,7 @@ sub parts_set {
     $body .= "$self->{mycrlf}--$bound--$self->{mycrlf}";
 
     unless (grep { $ct_header->{type} eq $_ } qw[multipart message]) {
-      if (scalar $self->header('Content-Type')) {
+      if (scalar $self->header_raw('Content-Type')) {
         Carp::carp("replacing non-multipart type ($ct_header->{type}/$ct_header->{subtype}) with multipart/mixed");
       }
       @{$ct_header}{qw[type subtype]} = qw[multipart mixed];
@@ -793,7 +796,7 @@ sub parts_set {
   } elsif (@$parts == 1) {  # setup singlepart
     $body .= $parts->[0]->body;
 
-    my $from_ct = parse_content_type($parts->[0]->header('Content-Type'));
+    my $from_ct = parse_content_type($parts->[0]->header_raw('Content-Type'));
     @{$ct_header}{qw[type subtype]} = @{ $from_ct }{qw[type subtype]};
 
     if (exists $from_ct->{attributes}{charset}) {
@@ -802,7 +805,7 @@ sub parts_set {
       delete $ct_header->{attributes}{charset};
     }
 
-    $self->encoding_set($parts->[0]->header('Content-Transfer-Encoding'));
+    $self->encoding_set($parts->[0]->header_raw('Content-Transfer-Encoding'));
     delete $ct_header->{attributes}->{boundary};
   }
 
@@ -906,13 +909,13 @@ sub _get_cid {
 sub _reset_cids {
   my ($self) = @_;
 
-  my $ct_header = parse_content_type($self->header('Content-Type'));
+  my $ct_header = parse_content_type($self->header_raw('Content-Type'));
 
   if ($self->parts > 1) {
     if ($ct_header->{subtype} eq 'alternative') {
       my %cids;
       for my $part ($self->parts) {
-        my $cid = $part->header('Content-ID') // q{};
+        my $cid = $part->header_raw('Content-ID') // q{};
         $cids{$cid}++;
       }
       return if keys(%cids) == 1;
@@ -923,7 +926,7 @@ sub _reset_cids {
       foreach ($self->parts) {
         my $cid = $self->_get_cid;
         $_->header_raw_set('Content-ID' => "<$cid>")
-          unless $_->header('Content-ID');
+          unless $_->header_raw('Content-ID');
       }
     }
   }
