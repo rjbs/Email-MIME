@@ -151,7 +151,7 @@ sub _new {
   undef $_[1];
 
   $self->encode_check_set($encode_check);
-  $self->{ct} = parse_content_type($self->content_type_raw);
+  $self->{ct} = parse_content_type($self->_header_unfolded('Content-Type'));
   $self->parts;
   return $self;
 }
@@ -484,6 +484,20 @@ sub decode_hook       { return $_[1] }
 sub content_type      { scalar shift->header("Content-type"); }
 sub content_type_raw  { scalar shift->header_raw("Content-type"); }
 
+# Content-Type and Content-Disposition are parsed from their folded text, so
+# that a folded parameter, like a boundary or a filename, keeps the whitespace
+# it had; see Email::MIME::Header.  A header class that isn't an
+# Email::MIME::Header gives us only the value that header_raw gives.
+# (CVE-2026-120603)
+sub _header_unfolded {
+  my ($self, $field) = @_;
+  my $header = $self->header_obj;
+
+  return $header->can('_header_raw_unfolded')
+       ? $header->_header_raw_unfolded($field)
+       : scalar $header->header_raw($field);
+}
+
 sub debug_structure {
   my ($self, $level) = @_;
   $level ||= 0;
@@ -497,7 +511,7 @@ sub debug_structure {
 sub filename {
   my ($self, $force) = @_;
 
-  my $dis = $self->header_raw("Content-Disposition") || '';
+  my $dis = $self->_header_unfolded('Content-Disposition') || '';
   my $attrs = parse_content_disposition($dis)->{attributes};
   my $name = $attrs->{filename}
     || $self->{ct}{attributes}{name};
@@ -552,7 +566,7 @@ will remain intact.
 
 sub content_type_set {
   my ($self, $ct) = @_;
-  my $ct_header = parse_content_type($self->header_raw('Content-Type'));
+  my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
   @{$ct_header}{qw[type subtype]} = split m[/], $ct;
   $self->_compose_content_type($ct_header);
   $self->_reset_cids;
@@ -582,7 +596,7 @@ BEGIN {
   foreach my $attr (qw[charset name format]) {
     my $code = sub {
       my ($self, $value) = @_;
-      my $ct_header = parse_content_type($self->header_raw('Content-Type'));
+      my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
       if ($value) {
         $ct_header->{attributes}->{$attr} = $value;
       } else {
@@ -599,7 +613,7 @@ BEGIN {
 
 sub boundary_set {
   my ($self, $value) = @_;
-  my $ct_header = parse_content_type($self->header_raw('Content-Type'));
+  my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
 
   if (length $value) {
     $ct_header->{attributes}->{boundary} = $value;
@@ -620,7 +634,7 @@ sub content_type_attribute_set {
     return $self->$method($value);
   }
 
-  my $ct_header = parse_content_type($self->header_raw('Content-Type'));
+  my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
   my $attrs = $ct_header->{attributes};
 
   for my $existing_key (keys %$attrs) {
@@ -746,7 +760,7 @@ parsed message.  If the charset can't be determined, an exception is thrown.
 sub body_str_set {
   my ($self, $body_str) = @_;
 
-  my $ct = parse_content_type($self->header_raw('Content-Type'));
+  my $ct = parse_content_type($self->_header_unfolded('Content-Type'));
   Carp::confess("body_str was given, but no charset is defined")
     unless my $charset = $ct->{attributes}{charset};
 
@@ -766,7 +780,7 @@ will remain intact.
 sub disposition_set {
   my ($self, $dis) = @_;
   $dis ||= 'inline';
-  my $dis_header = $self->header_raw('Content-Disposition');
+  my $dis_header = $self->_header_unfolded('Content-Disposition');
   $dis_header
     ? ($dis_header =~ s/^([^;]+)/$dis/)
     : ($dis_header = $dis);
@@ -784,7 +798,7 @@ header information is preserved when setting this attribute.
 
 sub filename_set {
   my ($self, $filename) = @_;
-  my $dis_header = $self->header_raw('Content-Disposition');
+  my $dis_header = $self->_header_unfolded('Content-Disposition');
   my ($disposition, $attrs) = ('inline', {});
   if ($dis_header) {
     my $struct = parse_content_disposition($dis_header);
@@ -811,7 +825,7 @@ sub parts_set {
   my ($self, $parts) = @_;
   my $body = q{};
 
-  my $ct_header = parse_content_type($self->header_raw('Content-Type'));
+  my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
 
   if (@{$parts} > 1 or $ct_header->{type} eq 'multipart') {
 
@@ -837,7 +851,7 @@ sub parts_set {
   } elsif (@$parts == 1) {  # setup singlepart
     $body .= $parts->[0]->body;
 
-    my $from_ct = parse_content_type($parts->[0]->header_raw('Content-Type'));
+    my $from_ct = parse_content_type($parts->[0]->_header_unfolded('Content-Type'));
     @{$ct_header}{qw[type subtype]} = @{ $from_ct }{qw[type subtype]};
 
     if (exists $from_ct->{attributes}{charset}) {
@@ -950,7 +964,7 @@ sub _get_cid {
 sub _reset_cids {
   my ($self) = @_;
 
-  my $ct_header = parse_content_type($self->header_raw('Content-Type'));
+  my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
 
   if ($self->parts > 1) {
     if ($ct_header->{subtype} eq 'alternative') {

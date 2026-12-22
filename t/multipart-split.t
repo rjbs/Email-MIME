@@ -66,6 +66,65 @@ subparts_are(
   "LFCR line endings",
 );
 
+# A folded boundary keeps the whitespace at the fold.  (CVE-2026-120603)
+subparts_are(
+  "Content-Type: multipart/mixed; boundary=\"foo\r\n\tbar\"\r\n\r\n"
+  . "--foo\tbar\r\nContent-Type: text/plain\r\n\r\nhi\r\n"
+  . "--foo\tbar--\r\n",
+  [ [ 'text/plain', "hi" ] ],
+  "a boundary folded at a tab",
+);
+
+subparts_are(
+  "Content-Type: multipart/mixed; boundary=\"foo\n\r\tbar\"\n\r\n\r"
+  . "--foo\tbar\n\rContent-Type: text/plain\n\r\n\rhi\n\r"
+  . "--foo\tbar--\n\r",
+  [ [ 'text/plain', "hi" ] ],
+  "a boundary folded at a tab, LFCR line endings",
+);
+
+subparts_are(
+  "Content-Type: multipart/mixed;\n boundary=\"foo\n   bar\"\n\n"
+  . "--foo   bar\nContent-Type: text/plain\n\nhi\n"
+  . "--foo bar\nContent-Type: text/html\n\nhidden\n"
+  . "--foo   bar--\n",
+  [ [ 'text/plain', "hi\n--foo bar\nContent-Type: text/html\n\nhidden" ] ],
+  "a boundary folded at several spaces",
+);
+
+# Change a Content-Type parameter of a parsed message, then parse the result
+# again, so we see whether the rebuilt header still matches the body.
+sub subparts_after_attribute_set_are {
+  my ($message, $want, $desc) = @_;
+
+  my $email = Email::MIME->new($message);
+  $email->content_type_attribute_set(format => 'flowed');
+
+  my @got = map {; [ scalar $_->header_raw('Content-Type'), $_->body ] }
+            Email::MIME->new($email->as_string)->subparts;
+
+  is_deeply(\@got, $want, $desc);
+}
+
+subparts_after_attribute_set_are(
+  "Content-Type: multipart/mixed; boundary=\"foo\n\tbar\"\n\n"
+  . "--foo\tbar\nContent-Type: text/plain\n\nhi\n--foo\tbar--\n",
+  [ [ 'text/plain', "hi" ] ],
+  "rebuilding Content-Type keeps a boundary folded at a tab",
+);
+
+{
+  # Long enough that the rebuilt header is folded.
+  my $boundary = ("a" x 20) . "\t" . ("b" x 14);
+
+  subparts_after_attribute_set_are(
+    qq{Content-Type: multipart/mixed; boundary="$boundary"\n\n}
+    . "--$boundary\nContent-Type: text/plain\n\nhi\n--$boundary--\n",
+    [ [ 'text/plain', "hi" ] ],
+    "rebuilding a long Content-Type keeps a tab in its boundary",
+  );
+}
+
 # Without a closing delimiter, the last part runs to the end of the body, so
 # its last line ending is part of its body.
 subparts_are(

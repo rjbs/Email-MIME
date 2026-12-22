@@ -38,4 +38,44 @@ is $email->header('Content-Disposition'), q(attachment; filename="hah\\"ha\\"'ha
 $email->filename_set('kůň.pdf');
 is $email->header('Content-Disposition'), q(attachment; filename*=UTF-8''k%C5%AF%C5%88.pdf; filename=kun.pdf);
 
+# Check the filename of a parsed message, and that it's the same after
+# disposition_set rewrites Content-Disposition and the message is parsed
+# again.
+sub filename_survives_disposition_set {
+  my ($message, $want, $desc) = @_;
+
+  my $email = Email::MIME->new($message);
+  my $before = $email->filename;
+
+  $email->disposition_set('inline');
+  my $after = Email::MIME->new($email->as_string)->filename;
+
+  is_deeply([ $before, $after ], [ $want, $want ], $desc);
+}
+
+# A folded filename keeps the whitespace at the fold.  (CVE-2026-120603)
+filename_survives_disposition_set(
+  qq{Content-Disposition: attachment; filename="a\n   b"\n\nx\n},
+  "a   b",
+  "a filename folded at several spaces",
+);
+
+filename_survives_disposition_set(
+  qq{Content-Disposition: attachment; filename="a\r\n\tb"\r\n\r\nx\r\n},
+  "a\tb",
+  "a filename folded at a tab",
+);
+
+filename_survives_disposition_set(
+  qq{Content-Disposition: attachment; filename="a\n\r\tb"\n\r\n\rx\n\r},
+  "a\tb",
+  "a filename folded at a tab, LFCR line endings",
+);
+
+filename_survives_disposition_set(
+  qq{Content-Disposition: attachment; filename="} . ("a" x 30) . qq{\t} . ("b" x 20) . qq{"\n\nx\n},
+  ("a" x 30) . "\t" . ("b" x 20),
+  "a long filename with a tab in it",
+);
+
 done_testing;
