@@ -3,13 +3,13 @@ use warnings;
 package Email::MIME;
 # ABSTRACT: easy MIME message handling
 
-use Email::Simple 2.212; # nth header value
+use Email::Simple 2.220; # CVE-2026-120599, -120600; folds only at spaces
 use parent qw(Email::Simple);
 
 use Carp ();
 use Email::MessageID;
 use Email::MIME::Creator;
-use Email::MIME::ContentType 1.023; # build_content_type
+use Email::MIME::ContentType 1.029; # CVE-2026-120614, -120617 and -120618
 use Email::MIME::Encode;
 use Email::MIME::Encodings 1.314;
 use Email::MIME::Header;

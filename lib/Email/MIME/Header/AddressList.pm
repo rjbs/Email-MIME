@@ -8,7 +8,7 @@ use v5.16.0;
 use warnings;
 
 use Carp ();
-use Email::Address::XS;
+use Email::Address::XS 1.06; # CVE-2026-120362: =? in phrases
 use Email::MIME::Encode;
 
 =encoding utf8

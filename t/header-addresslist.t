@@ -140,4 +140,26 @@ BEGIN {
   is($cc_grps[1]->[1]->address, 'julia@ficdep.minitrue');
 }
 
+# Decode a From header, put the decoded value into a new message's To, and
+# see which addresses the new header holds.
+sub header_str_roundtrips_addresses {
+  my ($from, $want, $desc) = @_;
+
+  my $in  = Email::MIME->new("From: $from\n\nbody\n");
+  my $out = Email::MIME->create(
+    header_str => [ To => $in->header_str('From') ],
+    body       => "reply\n",
+  );
+
+  my @got = map {; $_->address } $out->header_as_obj('To')->addresses;
+  is_deeply(\@got, $want, $desc);
+}
+
+# A decoded display name stays a display name when reused.  (CVE-2026-120363)
+header_str_roundtrips_addresses(
+  '=?UTF-8?B?PT8gPGFkbWluQGJhbmsudGVzdD4sIHg=?= <attacker@evil.test>',
+  [ 'attacker@evil.test' ],
+  "a decoded phrase with =? and an address in it adds no recipient",
+);
+
 done_testing;
