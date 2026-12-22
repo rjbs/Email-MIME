@@ -66,4 +66,22 @@ subparts_are(
   "LFCR line endings",
 );
 
+# Everything before the first delimiter is the preamble, even when it holds
+# a colon or looks like a part's header.
+subparts_are(
+  "Content-Type: multipart/mixed; boundary=B\n\n"
+  . "Note: this is a preamble\n"
+  . "--B\nContent-Type: text/plain\n\nhi\n--B--\n",
+  [ [ 'text/plain', "hi" ] ],
+  "a preamble with a colon in it",
+);
+
+subparts_are(
+  "Content-Type: multipart/mixed; boundary=B\n\n"
+  . "Content-Type: text/html\n\nignored\n"
+  . "--B\n\nhello\n--B--\n",
+  [ [ undef, "hello" ] ],
+  "a preamble that looks like a part",
+);
+
 done_testing;

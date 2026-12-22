@@ -441,11 +441,10 @@ sub parts_multipart {
   my @bits = split $delim, ($body // '');
   undef $body;
 
-  # If there are no headers in the potential MIME part, it's just part of the
-  # body.  This is a horrible hack, although it's debatable whether it was
-  # better or worse when it was $self->{body} = shift @bits ... -- rjbs,
-  # 2006-11-27
-  $self->SUPER::body_set(shift @bits) if index(($bits[0] || ''), ':') == -1;
+  # Everything before the first delimiter is the preamble, even if it looks
+  # like a part, so it becomes our body.  When the body begins with a
+  # delimiter, the preamble is the empty string.  (RFC 2046, 5.1.1)
+  $self->SUPER::body_set(shift @bits);
 
   # $CUR_PARTS counts the parts of the whole message, so only the outermost
   # call starts it at zero, and nested calls only add to it.
