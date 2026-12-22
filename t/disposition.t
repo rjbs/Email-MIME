@@ -78,4 +78,36 @@ filename_survives_disposition_set(
   "a long filename with a tab in it",
 );
 
+# filename(1) invents a name only when the part has none.
+sub forced_filename_is {
+  my ($message, $want, $desc) = @_;
+  is(Email::MIME->new($message)->filename(1), $want, $desc);
+}
+
+forced_filename_is(
+  qq{Content-Disposition: attachment; filename="0"\n\nx\n},
+  "0",
+  'a Content-Disposition filename of "0"',
+);
+
+forced_filename_is(
+  qq{Content-Type: text/plain; name="0"\n\nx\n},
+  "0",
+  'a Content-Type name of "0"',
+);
+
+# Set the filename of a part with no filename, render it, parse it again,
+# and see what filename it has.
+sub filename_after_set_is {
+  my ($filename, $want, $desc) = @_;
+
+  my $email = Email::MIME->new("Content-Disposition: attachment\n\nx\n");
+  $email->filename_set($filename);
+
+  is(Email::MIME->new($email->as_string)->filename, $want, $desc);
+}
+
+filename_after_set_is("0", "0", 'filename_set("0") sets a filename');
+filename_after_set_is(undef, undef, "filename_set(undef) sets none");
+
 done_testing;

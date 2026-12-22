@@ -507,9 +507,9 @@ sub filename {
 
   my $dis = $self->_header_unfolded('Content-Disposition') || '';
   my $attrs = parse_content_disposition($dis)->{attributes};
-  my $name = $attrs->{filename}
-    || $self->{ct}{attributes}{name};
-  return $name if $name or !$force;
+  my ($name) = grep { length }
+    $attrs->{filename}, $self->{ct}{attributes}{name};
+  return $name if defined $name or !$force;
 
   return $self->{invented_filename} //= $self->invent_filename(
     $self->{ct}->{type} . "/" . $self->{ct}->{subtype}
@@ -591,7 +591,7 @@ BEGIN {
     my $code = sub {
       my ($self, $value) = @_;
       my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
-      if ($value) {
+      if (length $value) {
         $ct_header->{attributes}->{$attr} = $value;
       } else {
         delete $ct_header->{attributes}->{$attr};
@@ -635,7 +635,7 @@ sub content_type_attribute_set {
     delete $attrs->{$existing_key} if lc $existing_key eq $key;
   }
 
-  if ($value) {
+  if (length $value) {
     $ct_header->{attributes}->{$key} = $value;
   } else {
     delete $ct_header->{attributes}->{$key};
@@ -814,7 +814,9 @@ sub filename_set {
     $disposition = $struct->{type};
     $attrs = $struct->{attributes};
   }
-  $filename ? $attrs->{filename} = $filename : delete $attrs->{filename};
+  length $filename
+    ? ($attrs->{filename} = $filename)
+    : delete $attrs->{filename};
   my $dis = build_content_disposition({type => $disposition, attributes => $attrs});
   $self->header_raw_set('Content-Disposition' => $dis);
 }
