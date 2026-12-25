@@ -1,6 +1,46 @@
 Revision history for Perl extension Email::MIME.
 
 {{$NEXT}}
+        - This release fixes a number of security problems reported by the
+          CPAN Security Group, with thanks to Robert Rothenberg.
+        - CVE-2026-120363: require Email::Address::XS 1.06, which quotes
+          display names containing "=?", so that a decoded phrase can't add
+          addresses when reused in a new header
+        - CVE-2026-120603: Content-Type and Content-Disposition are parsed
+          from their folded text, so a folded parameter like a boundary or a
+          filename keeps the whitespace at the fold instead of having it
+          collapsed to one space
+        - CVE-2026-120604: a part with no headers is no longer parsed as
+          though its body were its header
+        - CVE-2026-120605: decoding an address's display name no longer makes
+          an invalid address valid
+        - CVE-2026-120606: header_str values with long runs of whitespace no
+          longer take quadratic time to encode
+        - CVE-2026-120607: filename(1) no longer returns a name invented for
+          another, freed, part
+        - CVE-2026-120608: Content-Type, Content-Transfer-Encoding, and other
+          structured headers are no longer RFC 2047 decoded before use,
+          including by body_str_set
+        - CVE-2026-120609: multipart delimiters may be padded only with space
+          and tab, not other whitespace
+        - CVE-2026-120610: parsing deeply nested parts uses less memory
+        - CVE-2026-120615: multipart delimiters are recognized after every
+          line ending Email::Simple accepts, including a bare CR and LFCR
+        - CVE-2026-120616: $MAX_PARTS now limits the parts in the whole
+          message, not in each branch of it
+        - body_set reads the Content-Transfer-Encoding the way body does,
+          ignoring parameters and surrounding whitespace
+        - a filename or other Content-Type attribute of "0" is no longer
+          ignored by filename, or deleted by filename_set, name_set,
+          content_type_attribute_set, or create
+        - the text before a multipart's first delimiter is always taken as
+          the preamble; when it held a colon, it used to be parsed as a part
+        - when a multipart body ends without a closing delimiter, its last
+          part keeps its final line ending
+        - require Email::Simple 2.220 and Email::MIME::ContentType 1.029,
+          which fix related security problems
+        - Email::MIME now requires perl v5.16, as its prerequisite
+          MIME::Types already does
         - In the docs, replace IO::All with Path::Tiny and use a more
           appropriate encoding for a PDF part.  (Thanks, Andrew Davis.)
 

@@ -126,4 +126,47 @@ like $email->header('Content-Type'),
     qr'^text/plain; bananas=(?:"true"|true); boundary=(?:"marker"|marker); format=(?:"flowed"|flowed); name\*=UTF-8\'\'k%C5%AF%C5%88\.pdf; name=kun\.pdf$',
     'ct format is correct';
 
+# Run some code against a new text/plain part, render it, parse it again,
+# and see what Content-Type attributes it has.
+sub ct_attributes_after_are {
+  my ($code, $want, $desc) = @_;
+
+  my $email = Email::MIME->new("Content-Type: text/plain\n\nx\n");
+  $code->($email);
+
+  my $ct = parse_content_type(
+    Email::MIME->new($email->as_string)->header_raw('Content-Type')
+  );
+
+  is_deeply($ct->{attributes}, $want, $desc);
+}
+
+# A value of "0" is a value, not a request to remove the attribute.
+ct_attributes_after_are(
+  sub { $_[0]->name_set("0") },
+  { name => "0" },
+  'name_set("0")',
+);
+
+ct_attributes_after_are(
+  sub { $_[0]->content_type_attribute_set(foo => "0") },
+  { foo => "0" },
+  'content_type_attribute_set(foo => "0")',
+);
+
+ct_attributes_after_are(
+  sub { $_[0]->name_set("x"); $_[0]->name_set(undef) },
+  {},
+  "name_set(undef) removes the name",
+);
+
+sub created_filename_is {
+  my ($attributes, $want, $desc) = @_;
+
+  my $email = Email::MIME->create(attributes => $attributes, body => "x");
+  is($email->filename, $want, $desc);
+}
+
+created_filename_is({ name => "0" }, "0", 'create with a name of "0"');
+
 done_testing;

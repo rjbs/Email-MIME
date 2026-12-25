@@ -4,11 +4,11 @@ package Email::MIME::Header::AddressList;
 
 # ABSTRACT: MIME support for list of Email::Address::XS objects
 
-use v5.12.0;
+use v5.16.0;
 use warnings;
 
 use Carp ();
-use Email::Address::XS;
+use Email::Address::XS 1.06; # CVE-2026-120362: =? in phrases
 use Email::MIME::Encode;
 
 =encoding utf8
@@ -132,11 +132,19 @@ sub new_mime_groups {
       my $decode_phrase = (defined $_->phrase and $_->phrase =~ /=\?/);
       my $decode_comment = (defined $_->comment and $_->comment =~ /=\?/);
       next unless $decode_phrase or $decode_comment;
+      my $was_valid = $_->is_valid;
       $_ = ref($_)->new(copy => $_);
       $_->phrase(Email::MIME::Encode::mime_decode($_->phrase))
         if $decode_phrase;
       $_->comment(Email::MIME::Encode::mime_decode($_->comment))
         if $decode_comment;
+
+      # Restore the mark the parser left on an address that didn't parse
+      # cleanly.  The phrase and comment setters clear it, so without this,
+      # decoding the phrase would make an invalid address look valid.
+      # Email::Address::XS offers no public way to set the mark.
+      # (CVE-2026-120605)
+      $_->{invalid} = 1 unless $was_valid;
     }
   }
   return $class->new_groups(@groups);

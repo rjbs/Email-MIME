@@ -141,4 +141,27 @@ is(
   }
 }
 
+# Parse a part with the given Content-Transfer-Encoding and an encoded body,
+# then set its body and see what body and body_raw give.
+sub body_set_roundtrips {
+  my ($cte, $want_raw, $desc) = @_;
+
+  my $email = Email::MIME->new(
+    "Content-Transfer-Encoding: $cte\nContent-Type: text/plain\n\naGk=\n"
+  );
+
+  my $ok = eval { $email->body_set("hello\n"); 1 };
+
+  subtest $desc => sub {
+    ok($ok, "body_set succeeds") or diag $@;
+    is($email->body, "hello\n", "body is what we set");
+    is($email->body_raw, $want_raw, "body_raw is encoded");
+  };
+}
+
+body_set_roundtrips('base64', "aGVsbG8K\r\n", "plain base64");
+body_set_roundtrips('base64 ', "aGVsbG8K\r\n", "trailing space");
+body_set_roundtrips('base64; foo=bar', "aGVsbG8K\r\n", "a parameter");
+body_set_roundtrips('base64 ; foo', "aGVsbG8K\r\n", "space before a parameter");
+
 done_testing;

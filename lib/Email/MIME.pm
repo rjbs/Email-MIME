@@ -1,15 +1,15 @@
-use v5.12.0;
+use v5.16.0;
 use warnings;
 package Email::MIME;
 # ABSTRACT: easy MIME message handling
 
-use Email::Simple 2.212; # nth header value
+use Email::Simple 2.220; # CVE-2026-120599, -120600; folds only at spaces
 use parent qw(Email::Simple);
 
 use Carp ();
 use Email::MessageID;
 use Email::MIME::Creator;
-use Email::MIME::ContentType 1.023; # build_content_type
+use Email::MIME::ContentType 1.029; # CVE-2026-120614, -120617 and -120618
 use Email::MIME::Encode;
 use Email::MIME::Encodings 1.314;
 use Email::MIME::Header;
@@ -141,9 +141,17 @@ sub _new {
                    ? delete $arg->{encode_check}
                    : Encode::FB_CROAK;
 
-  my $self = shift->SUPER::new($text, $arg, @rest);
+  my $self = $class->SUPER::new($text, $arg, @rest);
+
+  # Drop our copy of $text, and the caller's, so that the text this part was
+  # parsed from isn't kept while the rest of the message is parsed.  Parsing
+  # a part calls _new for each of its subparts, so _new may stay deep in the
+  # stack for a long time.  (CVE-2026-120610)
+  undef $text;
+  undef $_[1];
+
   $self->encode_check_set($encode_check);
-  $self->{ct} = parse_content_type($self->content_type_raw);
+  $self->{ct} = parse_content_type($self->_header_unfolded('Content-Type'));
   $self->parts;
   return $self;
 }
@@ -336,11 +344,8 @@ sub fill_parts {
 sub body {
   my $self = shift;
   my $body = $self->SUPER::body;
-  my $cte  = $self->header("Content-Transfer-Encoding") || '';
 
-  $cte =~ s/\A\s+//;
-  $cte =~ s/\s+\z//;
-  $cte =~ s/;.+//; # For S/MIME, etc.
+  my $cte = $self->_transfer_encoding;
 
   return $body unless $cte;
 
@@ -399,35 +404,68 @@ sub parts_multipart {
   # body, because every time it splits on boundary it gets itself. Obviously
   # that means it's a bogus message, but a mangled result (or exception) is
   # better than endless recursion. -- rjbs, 2008-01-07
-  return $self->parts_single_part
-    unless length $boundary and $self->body_raw =~ /^--\Q$boundary\E\s*$/sm;
+  return $self->parts_single_part unless length $boundary;
 
+  # RFC 2046 says lines end in CRLF, but we accept every line ending that
+  # Email::Simple does, so that the two agree on where a line starts.
+  # (CVE-2026-120615)
+  my $eol   = Email::Simple->__crlf_re;
+  my $start = qr/(?:\A|(?<=[\x0a\x0d]))--\Q$boundary\E/;
+  my $delim = qr/$start[ \t]*(?:$eol|\z)/;
+  my $close = qr/$start--[ \t]*(?:$eol|\z)/;
+
+  return $self->parts_single_part unless $self->body_raw =~ $delim;
+
+  # Drop each intermediate copy of the text as soon as we can, to keep peak
+  # memory down: the body we were parsed from goes as soon as body_raw (which
+  # as_string needs) has a copy, $body goes once it's split, and each bit is
+  # shifted off @bits and handed to Email::Simple, which parses it in place
+  # and holds the only reference to it.
+  #
+  # We undef $body rather than letting it go out of scope, because perl keeps
+  # a lexical's buffer when it goes out of scope, for reuse.  This method
+  # recurses, and each level of recursion has its own lexicals, so each level
+  # would keep a copy of its subtree until parsing finished.
+  # (CVE-2026-120610)
   $self->{body_raw} = $self->SUPER::body;
-
-  # rfc1521 7.2.1
-  my ($body, $epilogue) = split /^--\Q$boundary\E--\s*$/sm, $self->body_raw, 2;
-
-  my @bits = split /^--\Q$boundary\E\s*$/sm, ($body || '');
-
   $self->SUPER::body_set(undef);
 
-  # If there are no headers in the potential MIME part, it's just part of the
-  # body.  This is a horrible hack, although it's debatable whether it was
-  # better or worse when it was $self->{body} = shift @bits ... -- rjbs,
-  # 2006-11-27
-  $self->SUPER::body_set(shift @bits) if index(($bits[0] || ''), ':') == -1;
+  # rfc1521 7.2.1
+  my ($body, $epilogue) = split $close, $self->body_raw, 2;
+  my $open_ended = !defined $epilogue && ($body // '') !~ /$delim\z/;
+  undef $epilogue;
+  my @bits = split $delim, ($body // '');
+  undef $body;
 
-  local $CUR_PARTS = $CUR_PARTS + @bits;
+  # Everything before the first delimiter is the preamble, even if it looks
+  # like a part, so it becomes our body.  When the body begins with a
+  # delimiter, the preamble is the empty string.  (RFC 2046, 5.1.1)
+  $self->SUPER::body_set(shift @bits);
+
+  # $CUR_PARTS counts the parts of the whole message, so only the outermost
+  # call starts it at zero, and nested calls only add to it.
+  # (CVE-2026-120616)
+  local $CUR_PARTS = 0 if $DEPTH == 0;
+  $CUR_PARTS += @bits;
   Carp::croak("attempted to parse a MIME message with more than $MAX_PARTS parts")
     if $MAX_PARTS && $CUR_PARTS > $MAX_PARTS;
 
   my @parts;
-  for my $bit (@bits) {
-    $bit =~ s/\A[\n\r]+//smg;
-    $bit =~ s/(?<!\x0d)$self->{mycrlf}\Z//sm;
+  while (@bits) {
+    my $bit_ref = \(shift @bits);
+
+    # The line ending before a delimiter is part of the delimiter (RFC 2046,
+    # 5.1.1).  When the body ends without a delimiter, the last part runs to
+    # the end of the body, and its last line ending is its own.
+    $$bit_ref =~ s/$eol\z// if @bits or not $open_ended;
+
+    # A part that starts with a blank line has no headers.  Email::Simple
+    # only sees an empty header block when given two line endings, so we
+    # double the one that's there.
+    substr($$bit_ref, 0, 0, $1) if $$bit_ref =~ /\A($eol)/;
+
     local $DEPTH = $DEPTH + 1;
-    my $email = (ref $self)->_new($bit, { encode_check => $self->encode_check });
-    push @parts, $email;
+    push @parts, (ref $self)->_new($bit_ref, { encode_check => $self->encode_check });
   }
 
   $self->{parts} = \@parts;
@@ -440,6 +478,20 @@ sub decode_hook       { return $_[1] }
 sub content_type      { scalar shift->header("Content-type"); }
 sub content_type_raw  { scalar shift->header_raw("Content-type"); }
 
+# Content-Type and Content-Disposition are parsed from their folded text, so
+# that a folded parameter, like a boundary or a filename, keeps the whitespace
+# it had; see Email::MIME::Header.  A header class that isn't an
+# Email::MIME::Header gives us only the value that header_raw gives.
+# (CVE-2026-120603)
+sub _header_unfolded {
+  my ($self, $field) = @_;
+  my $header = $self->header_obj;
+
+  return $header->can('_header_raw_unfolded')
+       ? $header->_header_raw_unfolded($field)
+       : scalar $header->header_raw($field);
+}
+
 sub debug_structure {
   my ($self, $level) = @_;
   $level ||= 0;
@@ -450,19 +502,18 @@ sub debug_structure {
   return $rv;
 }
 
-my %gcache;
-
 sub filename {
   my ($self, $force) = @_;
-  return $gcache{$self} if exists $gcache{$self};
 
-  my $dis = $self->header_raw("Content-Disposition") || '';
+  my $dis = $self->_header_unfolded('Content-Disposition') || '';
   my $attrs = parse_content_disposition($dis)->{attributes};
-  my $name = $attrs->{filename}
-    || $self->{ct}{attributes}{name};
-  return $name if $name or !$force;
-  return $gcache{$self} = $self->invent_filename(
-    $self->{ct}->{type} . "/" . $self->{ct}->{subtype});
+  my ($name) = grep { length }
+    $attrs->{filename}, $self->{ct}{attributes}{name};
+  return $name if defined $name or !$force;
+
+  return $self->{invented_filename} //= $self->invent_filename(
+    $self->{ct}->{type} . "/" . $self->{ct}->{subtype}
+  );
 }
 
 my $gname = 0;
@@ -509,7 +560,7 @@ will remain intact.
 
 sub content_type_set {
   my ($self, $ct) = @_;
-  my $ct_header = parse_content_type($self->header('Content-Type'));
+  my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
   @{$ct_header}{qw[type subtype]} = split m[/], $ct;
   $self->_compose_content_type($ct_header);
   $self->_reset_cids;
@@ -539,8 +590,8 @@ BEGIN {
   foreach my $attr (qw[charset name format]) {
     my $code = sub {
       my ($self, $value) = @_;
-      my $ct_header = parse_content_type($self->header('Content-Type'));
-      if ($value) {
+      my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
+      if (length $value) {
         $ct_header->{attributes}->{$attr} = $value;
       } else {
         delete $ct_header->{attributes}->{$attr};
@@ -556,7 +607,7 @@ BEGIN {
 
 sub boundary_set {
   my ($self, $value) = @_;
-  my $ct_header = parse_content_type($self->header('Content-Type'));
+  my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
 
   if (length $value) {
     $ct_header->{attributes}->{boundary} = $value;
@@ -577,14 +628,14 @@ sub content_type_attribute_set {
     return $self->$method($value);
   }
 
-  my $ct_header = parse_content_type($self->header('Content-Type'));
+  my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
   my $attrs = $ct_header->{attributes};
 
   for my $existing_key (keys %$attrs) {
     delete $attrs->{$existing_key} if lc $existing_key eq $key;
   }
 
-  if ($value) {
+  if (length $value) {
     $ct_header->{attributes}->{$key} = $value;
   } else {
     delete $ct_header->{attributes}->{$key};
@@ -659,6 +710,21 @@ the body to the new encoded body.
 
 =cut
 
+# The Content-Transfer-Encoding, without parameters or surrounding whitespace.
+sub _transfer_encoding {
+  my ($self) = @_;
+
+  # Structured MIME headers, here and elsewhere, are read with header_raw.
+  # (CVE-2026-120608)
+  my $cte = $self->header_raw('Content-Transfer-Encoding') // '';
+
+  $cte =~ s/;.*//s; # For S/MIME, etc.
+  $cte =~ s/\A\s+//;
+  $cte =~ s/\s+\z//;
+
+  return $cte;
+}
+
 sub body_set {
   my ($self, $body) = @_;
   my $body_ref;
@@ -670,7 +736,7 @@ sub body_set {
   } else {
     $body_ref = \$body;
   }
-  my $enc = $self->header('Content-Transfer-Encoding');
+  my $enc = $self->_transfer_encoding;
 
   # XXX: This is a disgusting hack and needs to be fixed, probably by a
   # clearer definition and reengineering of Simple construction.  The bug
@@ -703,7 +769,7 @@ parsed message.  If the charset can't be determined, an exception is thrown.
 sub body_str_set {
   my ($self, $body_str) = @_;
 
-  my $ct = parse_content_type($self->content_type);
+  my $ct = parse_content_type($self->_header_unfolded('Content-Type'));
   Carp::confess("body_str was given, but no charset is defined")
     unless my $charset = $ct->{attributes}{charset};
 
@@ -723,7 +789,7 @@ will remain intact.
 sub disposition_set {
   my ($self, $dis) = @_;
   $dis ||= 'inline';
-  my $dis_header = $self->header('Content-Disposition');
+  my $dis_header = $self->_header_unfolded('Content-Disposition');
   $dis_header
     ? ($dis_header =~ s/^([^;]+)/$dis/)
     : ($dis_header = $dis);
@@ -741,14 +807,16 @@ header information is preserved when setting this attribute.
 
 sub filename_set {
   my ($self, $filename) = @_;
-  my $dis_header = $self->header('Content-Disposition');
+  my $dis_header = $self->_header_unfolded('Content-Disposition');
   my ($disposition, $attrs) = ('inline', {});
   if ($dis_header) {
     my $struct = parse_content_disposition($dis_header);
     $disposition = $struct->{type};
     $attrs = $struct->{attributes};
   }
-  $filename ? $attrs->{filename} = $filename : delete $attrs->{filename};
+  length $filename
+    ? ($attrs->{filename} = $filename)
+    : delete $attrs->{filename};
   my $dis = build_content_disposition({type => $disposition, attributes => $attrs});
   $self->header_raw_set('Content-Disposition' => $dis);
 }
@@ -768,7 +836,7 @@ sub parts_set {
   my ($self, $parts) = @_;
   my $body = q{};
 
-  my $ct_header = parse_content_type($self->header('Content-Type'));
+  my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
 
   if (@{$parts} > 1 or $ct_header->{type} eq 'multipart') {
 
@@ -783,7 +851,7 @@ sub parts_set {
     $body .= "$self->{mycrlf}--$bound--$self->{mycrlf}";
 
     unless (grep { $ct_header->{type} eq $_ } qw[multipart message]) {
-      if (scalar $self->header('Content-Type')) {
+      if (scalar $self->header_raw('Content-Type')) {
         Carp::carp("replacing non-multipart type ($ct_header->{type}/$ct_header->{subtype}) with multipart/mixed");
       }
       @{$ct_header}{qw[type subtype]} = qw[multipart mixed];
@@ -794,7 +862,7 @@ sub parts_set {
   } elsif (@$parts == 1) {  # setup singlepart
     $body .= $parts->[0]->body;
 
-    my $from_ct = parse_content_type($parts->[0]->header('Content-Type'));
+    my $from_ct = parse_content_type($parts->[0]->_header_unfolded('Content-Type'));
     @{$ct_header}{qw[type subtype]} = @{ $from_ct }{qw[type subtype]};
 
     if (exists $from_ct->{attributes}{charset}) {
@@ -803,7 +871,7 @@ sub parts_set {
       delete $ct_header->{attributes}{charset};
     }
 
-    $self->encoding_set($parts->[0]->header('Content-Transfer-Encoding'));
+    $self->encoding_set($parts->[0]->header_raw('Content-Transfer-Encoding'));
     delete $ct_header->{attributes}->{boundary};
   }
 
@@ -907,13 +975,13 @@ sub _get_cid {
 sub _reset_cids {
   my ($self) = @_;
 
-  my $ct_header = parse_content_type($self->header('Content-Type'));
+  my $ct_header = parse_content_type($self->_header_unfolded('Content-Type'));
 
   if ($self->parts > 1) {
     if ($ct_header->{subtype} eq 'alternative') {
       my %cids;
       for my $part ($self->parts) {
-        my $cid = $part->header('Content-ID') // q{};
+        my $cid = $part->header_raw('Content-ID') // q{};
         $cids{$cid}++;
       }
       return if keys(%cids) == 1;
@@ -924,7 +992,7 @@ sub _reset_cids {
       foreach ($self->parts) {
         my $cid = $self->_get_cid;
         $_->header_raw_set('Content-ID' => "<$cid>")
-          unless $_->header('Content-ID');
+          unless $_->header_raw('Content-ID');
       }
     }
   }
