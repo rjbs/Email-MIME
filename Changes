@@ -1,6 +1,8 @@
 Revision history for Perl extension Email::MIME.
 
 {{$NEXT}}
+
+1.955     2026-12-26 12:13:19-05:00 America/New_York
         - This release fixes a number of security problems reported by the
           CPAN Security Group, with thanks to Robert Rothenberg.
         - CVE-2026-120363: require Email::Address::XS 1.06, which quotes
