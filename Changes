@@ -1,6 +1,11 @@
 Revision history for Perl extension Email::MIME.
 
 {{$NEXT}}
+        - $MAX_PARTS is checked before a multipart body is split into parts,
+          so a message with too many parts is refused before it uses many
+          times its size in memory, and a run of empty parts at the end of
+          the body counts toward the limit; thanks, Hank Leininger!
+        - the timing test runs only when AUTHOR_TESTING is set
 
 1.955     2026-12-26 12:13:19-05:00 America/New_York
         - This release fixes a number of security problems reported by the
