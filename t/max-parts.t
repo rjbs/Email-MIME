@@ -44,6 +44,21 @@ parse_is_refused(nested_multipart([ 3, 30 ]), 0, "3 x 30 parts is fine");
 parse_is_refused(nested_multipart([ 4, 30 ]), 1, "4 x 30 parts is refused");
 parse_is_refused(nested_multipart([ 8, 8, 8, 40 ]), 1, "8x8x8x40 refused");
 
+# The limit is checked before the body is split, by counting delimiters.
+# It must give the same answers at the boundary as counting the parts.
+sub flat_multipart {
+  my ($count, $empty_after) = @_;
+  return "Content-Type: multipart/mixed; boundary=B\n\n"
+       . ("--B\nContent-Type: text/plain\n\nx\n" x $count)
+       . ("--B\n" x ($empty_after // 0))
+       . "--B--\n";
+}
+
+parse_is_refused(flat_multipart(100), 0, "100 flat parts is fine");
+parse_is_refused(flat_multipart(101), 1, "101 flat parts is refused");
+parse_is_refused(flat_multipart(100, 1), 0, "100 parts and an empty delimiter is fine");
+parse_is_refused(flat_multipart(2, 200), 1, "a long run of trailing delimiters is refused");
+
 # parts_set reparses the message outside of new, so it must not leave the
 # count behind for the next message to inherit.
 for (1 .. 5) {
