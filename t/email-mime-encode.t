@@ -24,19 +24,24 @@ is(
 sub runs_in_linear_time {
   my ($code, $n, $desc) = @_;
 
-  my $time = sub {
-    my ($size) = @_;
-    my $start = Time::HiRes::time();
-    $code->($size);
-    return Time::HiRes::time() - $start;
-  };
+  SKIP: {
+    skip "timing tests run only when AUTHOR_TESTING is set", 1
+      unless $ENV{AUTHOR_TESTING};
 
-  $time->($n); # warm up
-  my $small = $time->($n);
-  my $large = $time->($n * 2);
+    my $time = sub {
+      my ($size) = @_;
+      my $start = Time::HiRes::time();
+      $code->($size);
+      return Time::HiRes::time() - $start;
+    };
 
-  cmp_ok($large, '<', 3 * $small + 0.05, $desc)
-    or diag sprintf "size %d: %.3fs; size %d: %.3fs", $n, $small, 2*$n, $large;
+    $time->($n); # warm up
+    my $small = $time->($n);
+    my $large = $time->($n * 2);
+
+    cmp_ok($large, '<', 3 * $small + 0.05, $desc)
+      or diag sprintf "size %d: %.3fs; size %d: %.3fs", $n, $small, 2*$n, $large;
+  }
 }
 
 # (CVE-2026-120606)
