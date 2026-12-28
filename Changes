@@ -1,6 +1,8 @@
 Revision history for Perl extension Email::MIME.
 
 {{$NEXT}}
+
+1.956     2026-12-27 20:24:20-05:00 America/New_York
         - $MAX_PARTS is checked before a multipart body is split into parts,
           so a message with too many parts is refused before it uses many
           times its size in memory, and a run of empty parts at the end of
